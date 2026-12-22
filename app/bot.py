@@ -1,10 +1,10 @@
 import logging
-from datetime import datetime, timezone
+from datetime import datetime
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from aiogram import Bot, Dispatcher, F
 from aiogram.filters import CommandStart
 from aiogram.types import Message, ReplyKeyboardMarkup, KeyboardButton
-from sqlalchemy import select
 
 from app.config import settings
 from app.db import SessionLocal
@@ -13,6 +13,13 @@ from app.models import Booking, Customer, Service, Shop
 logging.basicConfig(level=logging.INFO)
 dp = Dispatcher()
 user_state: dict[int, dict] = {}
+
+
+def service_timezone():
+    try:
+        return ZoneInfo(settings.timezone)
+    except ZoneInfoNotFoundError as exc:
+        raise RuntimeError(f"Unknown TIMEZONE: {settings.timezone}") from exc
 
 
 def create_bot() -> Bot:
@@ -123,16 +130,16 @@ async def booking_steps(message: Message):
             state["service_id"] = service.id
             state["step"] = "date"
         await message.answer(
-            "Введите дату и время в формате ДД.ММ.ГГГГ ЧЧ:ММ. "
-            "Например: 25.12.2026 10:30"
+            f"Введите дату и время по часовому поясу {settings.timezone} "
+            "в формате ДД.ММ.ГГГГ ЧЧ:ММ. Например: 25.12.2026 10:30"
         )
 
     elif state["step"] == "date":
         try:
             starts_at = datetime.strptime(
                 message.text, "%d.%m.%Y %H:%M"
-            ).replace(tzinfo=timezone.utc)
-            if starts_at <= datetime.now(timezone.utc):
+            ).replace(tzinfo=service_timezone())
+            if starts_at <= datetime.now(service_timezone()):
                 raise ValueError
         except ValueError:
             await message.answer(
