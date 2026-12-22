@@ -71,7 +71,7 @@ def require_admin(x_admin_api_key: str = Header(default="")):
     if (
         not settings.admin_api_key
         or settings.admin_api_key == "CHANGE_ME"
-        or x_admin_api_key != settings.admin_api_key
+        or not secrets.compare_digest(x_admin_api_key, settings.admin_api_key)
     ):
         raise HTTPException(status_code=401, detail="Invalid or unset admin API key")
 
