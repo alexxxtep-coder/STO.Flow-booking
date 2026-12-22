@@ -5,6 +5,7 @@ from contextlib import asynccontextmanager
 from aiogram.types import Update
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from pydantic import BaseModel, Field
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.bot import create_bot, dp
@@ -77,11 +78,16 @@ def require_admin(x_admin_api_key: str = Header(default="")):
 
 @app.get("/")
 def root():
-    return {"product": "STO.Flow booking", "status": "running", "docs": "/docs"}
+    return {"product": "STO.Flow booking", "status": "running", "bot_enabled": bool(settings.bot_token), "docs": "/docs"}
 
 
 @app.get("/health")
 def health():
+    try:
+        with engine.connect() as connection:
+            connection.execute(text("SELECT 1"))
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Database unavailable") from exc
     return {"status": "ok"}
 
 
@@ -136,7 +142,10 @@ def create_service(data: ServiceIn, db: Session = Depends(get_db)):
 
 
 @app.get("/admin/services", dependencies=[Depends(require_admin)])
-def list_services(db: Session = Depends(get_db)):
+def list_services(shop_id: int | None = None, db: Session = Depends(get_db)):
+    query = db.query(Service)
+    if shop_id is not None:
+        query = query.filter(Service.shop_id == shop_id)
     return [
         {
             "id": s.id,
@@ -146,7 +155,7 @@ def list_services(db: Session = Depends(get_db)):
             "price_text": s.price_text,
             "is_active": s.is_active,
         }
-        for s in db.query(Service).order_by(Service.shop_id, Service.id).all()
+        for s in query.order_by(Service.shop_id, Service.id).all()
     ]
 
 
