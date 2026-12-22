@@ -8,11 +8,10 @@ from aiogram.types import Message, ReplyKeyboardMarkup, KeyboardButton
 
 from app.config import settings
 from app.db import SessionLocal
-from app.models import Booking, Customer, Service, Shop
+from app.models import Booking, ConversationState, Customer, Service, Shop
 
 logging.basicConfig(level=logging.INFO)
 dp = Dispatcher()
-user_state: dict[int, dict] = {}
 
 
 def service_timezone():
@@ -20,6 +19,30 @@ def service_timezone():
         return ZoneInfo(settings.timezone)
     except ZoneInfoNotFoundError as exc:
         raise RuntimeError(f"Unknown TIMEZONE: {settings.timezone}") from exc
+
+
+def load_state(telegram_id: int) -> dict | None:
+    with SessionLocal() as db:
+        row = db.get(ConversationState, telegram_id)
+        return dict(row.state) if row else None
+
+
+def save_state(telegram_id: int, state: dict) -> None:
+    with SessionLocal() as db:
+        row = db.get(ConversationState, telegram_id)
+        if row:
+            row.state = state
+        else:
+            db.add(ConversationState(telegram_id=telegram_id, state=state))
+        db.commit()
+
+
+def clear_state(telegram_id: int) -> None:
+    with SessionLocal() as db:
+        row = db.get(ConversationState, telegram_id)
+        if row:
+            db.delete(row)
+            db.commit()
 
 
 def create_bot() -> Bot:
@@ -40,6 +63,7 @@ def menu():
 
 @dp.message(CommandStart())
 async def start(message: Message):
+    clear_state(message.from_user.id)
     with SessionLocal() as db:
         shop = db.query(Shop).filter(Shop.is_active.is_(True)).first()
         if not shop:
@@ -70,7 +94,7 @@ async def booking_start(message: Message):
                 "Пока нет доступных услуг. Администратор должен добавить услуги в панели API."
             )
             return
-        user_state[message.from_user.id] = {"shop_id": shop.id, "step": "service"}
+        save_state(message.from_user.id, {"shop_id": shop.id, "step": "service"})
         lines = ["Выберите услугу, отправив её номер:"]
         for service in services:
             lines.append(
@@ -109,7 +133,7 @@ async def my_bookings(message: Message):
 async def booking_steps(message: Message):
     if not message.from_user or not message.text:
         return
-    state = user_state.get(message.from_user.id)
+    state = load_state(message.from_user.id)
     if not state:
         await message.answer("Чтобы начать, нажмите «Записаться».", reply_markup=menu())
         return
@@ -129,6 +153,7 @@ async def booking_steps(message: Message):
                 return
             state["service_id"] = service.id
             state["step"] = "date"
+            save_state(message.from_user.id, state)
         await message.answer(
             f"Введите дату и время по часовому поясу {settings.timezone} "
             "в формате ДД.ММ.ГГГГ ЧЧ:ММ. Например: 25.12.2026 10:30"
@@ -146,8 +171,9 @@ async def booking_steps(message: Message):
                 "Проверьте дату. Нужен будущий момент в формате ДД.ММ.ГГГГ ЧЧ:ММ."
             )
             return
-        state["starts_at"] = starts_at
+        state["starts_at"] = starts_at.isoformat()
         state["step"] = "name"
+        save_state(message.from_user.id, state)
         await message.answer("Как вас зовут?")
 
     elif state["step"] == "name":
@@ -175,16 +201,16 @@ async def booking_steps(message: Message):
                 shop_id=state["shop_id"],
                 service_id=service.id,
                 customer_id=customer.id,
-                starts_at=state["starts_at"],
+                starts_at=datetime.fromisoformat(state["starts_at"]),
             )
             db.add(booking)
             db.commit()
             db.refresh(booking)
             booking_id = booking.id
 
+        clear_state(message.from_user.id)
         await message.answer(
             f"Готово! Ваша заявка №{booking_id} создана. "
             "Администратор свяжется с вами для подтверждения.",
             reply_markup=menu(),
         )
-        user_state.pop(message.from_user.id, None)
