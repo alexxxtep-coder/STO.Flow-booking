@@ -6,6 +6,9 @@ __pycache__/
 .pytest_cache/
 .venv/
 venv/
+*.db
+*.sqlite
+*.sqlite3
 .idea/
 .vscode/
 .DS_Store
