@@ -1,5 +1,5 @@
 import logging
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from aiogram import Bot, Dispatcher, F
@@ -121,12 +121,19 @@ async def my_bookings(message: Message):
         if not rows:
             await message.answer("У вас пока нет записей.")
             return
-        await message.answer(
-            "\n".join(
-                f"Запись #{b.id}: {b.starts_at.strftime('%d.%m.%Y %H:%M')} — {b.status}"
-                for b in rows
+        local_tz = service_timezone()
+        lines = []
+        for booking in rows:
+            value = booking.starts_at
+            if value.tzinfo is None:
+                # SQLite drops timezone metadata; values were entered in the shop timezone.
+                value = value.replace(tzinfo=local_tz)
+            else:
+                value = value.astimezone(local_tz)
+            lines.append(
+                f"Запись #{booking.id}: {value.strftime('%d.%m.%Y %H:%M')} — {booking.status}"
             )
-        )
+        await message.answer("\n".join(lines))
 
 
 @dp.message()
@@ -197,11 +204,47 @@ async def booking_steps(message: Message):
                 customer.username = message.from_user.username
             db.flush()
             service = db.get(Service, state["service_id"])
+            if not service or not service.is_active:
+                clear_state(message.from_user.id)
+                await message.answer("Услуга больше недоступна. Начните запись заново.")
+                return
+
+            starts_at = datetime.fromisoformat(state["starts_at"])
+            starts_at_utc = starts_at.astimezone(timezone.utc)
+            new_end_utc = starts_at_utc + timedelta(minutes=service.duration_minutes)
+            overlapping = False
+            for existing in db.query(Booking).filter(
+                Booking.shop_id == state["shop_id"],
+                Booking.status != "cancelled",
+            ).all():
+                existing_service = db.get(Service, existing.service_id)
+                if not existing_service:
+                    continue
+                existing_start = existing.starts_at
+                if existing_start.tzinfo is None:
+                    existing_start = existing_start.replace(tzinfo=service_timezone())
+                existing_start_utc = existing_start.astimezone(timezone.utc)
+                existing_end_utc = existing_start_utc + timedelta(
+                    minutes=existing_service.duration_minutes
+                )
+                if starts_at_utc < existing_end_utc and existing_start_utc < new_end_utc:
+                    overlapping = True
+                    break
+
+            if overlapping:
+                state["step"] = "date"
+                save_state(message.from_user.id, state)
+                await message.answer(
+                    "Это время уже занято. Пожалуйста, выберите другое время "
+                    "в формате ДД.ММ.ГГГГ ЧЧ:ММ."
+                )
+                return
+
             booking = Booking(
                 shop_id=state["shop_id"],
                 service_id=service.id,
                 customer_id=customer.id,
-                starts_at=datetime.fromisoformat(state["starts_at"]),
+                starts_at=starts_at,
             )
             db.add(booking)
             db.commit()
