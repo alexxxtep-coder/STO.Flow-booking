@@ -19,11 +19,16 @@ async def lifespan(app: FastAPI):
     global bot
     Base.metadata.create_all(bind=engine)
     if settings.bot_token:
+        external_url = settings.render_external_url.rstrip("/")
+        if not external_url.startswith("https://"):
+            raise RuntimeError(
+                "RENDER_EXTERNAL_URL must be an HTTPS URL before enabling the Telegram bot"
+            )
         if not settings.webhook_secret:
             raise RuntimeError("WEBHOOK_SECRET is not configured")
         bot = create_bot()
         await bot.set_webhook(
-            url=f"{settings.render_external_url}/telegram/webhook",
+            url=f"{external_url}/telegram/webhook",
             secret_token=settings.webhook_secret,
             drop_pending_updates=False,
         )
@@ -36,7 +41,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title="STO.Flow booking API",
-    version="0.2.0",
+    version="0.3.0",
     description="API платформы записи в автосервисы",
     lifespan=lifespan,
 )
@@ -50,7 +55,7 @@ class ServiceIn(BaseModel):
     shop_id: int
     name: str = Field(min_length=2, max_length=160)
     duration_minutes: int = Field(default=60, ge=15, le=600)
-    price_text: str = "Уточняется"
+    price_text: str = Field(default="Уточняется", max_length=80)
 
 
 def require_admin(x_admin_api_key: str = Header(default="")):
@@ -101,7 +106,7 @@ def create_shop(data: ShopIn, db: Session = Depends(get_db)):
 def list_shops(db: Session = Depends(get_db)):
     return [
         {"id": s.id, "name": s.name, "is_active": s.is_active}
-        for s in db.query(Shop).all()
+        for s in db.query(Shop).order_by(Shop.id).all()
     ]
 
 
@@ -120,6 +125,21 @@ def create_service(data: ServiceIn, db: Session = Depends(get_db)):
     db.commit()
     db.refresh(service)
     return {"id": service.id, "shop_id": service.shop_id, "name": service.name}
+
+
+@app.get("/admin/services", dependencies=[Depends(require_admin)])
+def list_services(db: Session = Depends(get_db)):
+    return [
+        {
+            "id": s.id,
+            "shop_id": s.shop_id,
+            "name": s.name,
+            "duration_minutes": s.duration_minutes,
+            "price_text": s.price_text,
+            "is_active": s.is_active,
+        }
+        for s in db.query(Service).order_by(Service.shop_id, Service.id).all()
+    ]
 
 
 @app.get("/admin/bookings", dependencies=[Depends(require_admin)])
