@@ -1,3 +1,4 @@
+import re
 import secrets
 from contextlib import asynccontextmanager
 
@@ -14,6 +15,14 @@ from app.models import Booking, Service, Shop
 bot = None
 
 
+def telegram_webhook_secret() -> str:
+    # Telegram accepts only letters, digits, underscores and hyphens in this header.
+    value = re.sub(r"[^A-Za-z0-9_-]", "", settings.webhook_secret)[:64]
+    if len(value) < 32:
+        raise RuntimeError("WEBHOOK_SECRET must contain at least 32 valid characters")
+    return value
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     global bot
@@ -24,12 +33,11 @@ async def lifespan(app: FastAPI):
             raise RuntimeError(
                 "RENDER_EXTERNAL_URL must be an HTTPS URL before enabling the Telegram bot"
             )
-        if not settings.webhook_secret:
-            raise RuntimeError("WEBHOOK_SECRET is not configured")
+        webhook_secret = telegram_webhook_secret()
         bot = create_bot()
         await bot.set_webhook(
             url=f"{external_url}/telegram/webhook",
-            secret_token=settings.webhook_secret,
+            secret_token=webhook_secret,
             drop_pending_updates=False,
         )
     yield
@@ -83,7 +91,7 @@ async def telegram_webhook(
     x_telegram_bot_api_secret_token: str = Header(default=""),
 ):
     if not settings.webhook_secret or not secrets.compare_digest(
-        x_telegram_bot_api_secret_token, settings.webhook_secret
+        x_telegram_bot_api_secret_token, telegram_webhook_secret()
     ):
         raise HTTPException(status_code=403, detail="Invalid webhook secret")
     if bot is None:
