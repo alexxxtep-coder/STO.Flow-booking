@@ -20,6 +20,8 @@ services:
         generateValue: true
       - key: DEFAULT_SHOP_NAME
         value: Мой автосервис
+      - key: TIMEZONE
+        value: Europe/Berlin
 
 databases:
   - name: sto-flow-db
