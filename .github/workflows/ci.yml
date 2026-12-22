@@ -25,4 +25,4 @@ jobs:
       - name: Run smoke tests
         env:
           DATABASE_URL: sqlite:///./ci-test.db
-        run: pytest -q
+        run: python -m pytest -q
