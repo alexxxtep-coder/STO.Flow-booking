@@ -8,6 +8,7 @@ class Settings(BaseSettings):
     admin_api_key: str = "CHANGE_ME"
     telegram_admin_ids: str = ""
     default_shop_name: str = "Мой автосервис"
+    timezone: str = "Europe/Berlin"
     database_url: str = "sqlite:///./sto_flow.db"
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
