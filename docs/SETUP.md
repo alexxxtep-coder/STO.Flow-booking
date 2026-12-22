@@ -1,76 +1,39 @@
-# Первоначальная настройка STO.Flow booking на Windows 11
+# Запуск STO.Flow booking на бесплатном Render
 
-## 1. Файл настроек
-Скопируйте `.env.example` в файл `.env`:
-```powershell
-Copy-Item .env.example .env
-```
+## Что будет создано
 
-Получите токен бота у @BotFather в Telegram. Вставьте его только в `.env` в значение `BOT_TOKEN`.
+- Один Python Web Service на плане Free.
+- Telegram webhook внутри FastAPI — отдельный worker и постоянный polling не нужны.
+- Одна бесплатная Render Postgres для тестирования.
 
-Для `ADMIN_API_KEY` создайте длинный уникальный секрет:
-```powershell
-python -c "import secrets; print(secrets.token_urlsafe(32))"
-```
-Вставьте результат в `.env`. Не отправляйте его никому.
+## Шаги
 
-Для локального запуска оставьте базу данных SQLite:
-```env
-DATABASE_URL=sqlite:///./sto_flow.db
-```
-База создастся автоматически. Устанавливать PostgreSQL не нужно.
+1. Убедитесь, что изменения находятся в ветке `main` GitHub.
+2. Войдите в https://dashboard.render.com/blueprints.
+3. Нажмите создание Blueprint и подключите `alexxxtep-coder/STO.Flow-booking`, ветка `main`, файл `render.yaml`.
+4. До применения проверьте список ресурсов и планы: Web Service — Free, Postgres — Free. Не подтверждайте ресурсы с ценой.
+5. Для переменной `BOT_TOKEN` вставьте токен, полученный у @BotFather, непосредственно в защищённое поле Render. Не добавляйте его в GitHub.
+6. `WEBHOOK_SECRET` и `ADMIN_API_KEY` Render сгенерирует автоматически. `DATABASE_URL` подключится к созданной базе. `RENDER_EXTERNAL_URL` предоставляется платформой.
+7. Примените Blueprint и дождитесь успешной сборки и запуска.
+8. Откройте `https://ИМЯ-СЕРВИСА.onrender.com/health`. Должно отобразиться `{"status":"ok"}`.
+9. Отправьте Telegram-боту команду `/start`.
 
-## 2. Установить Python
-Установите Python 3.12 для Windows с https://www.python.org/downloads/windows/. В установщике отметьте **Add python.exe to PATH**.
+## Настроить услуги
 
-Проверьте установку в PowerShell:
-```powershell
-py -3.12 --version
-```
+После запуска откройте `https://ИМЯ-СЕРВИСА.onrender.com/docs`. Для защищённых методов используйте заголовок `X-Admin-Api-Key` со значением `ADMIN_API_KEY` из Environment в Render.
 
-## 3. Установить библиотеки
-Откройте PowerShell в папке проекта и выполните по очереди:
-```powershell
-py -3.12 -m venv .venv
-.\.venv\Scripts\Activate.ps1
-python -m pip install --upgrade pip
-pip install -r requirements.txt
-```
-Если PowerShell запрещает активацию окружения, выполните для текущего окна:
-```powershell
-Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
-.\.venv\Scripts\Activate.ps1
-```
+1. Создайте автосервис через `POST /admin/shops`, передав JSON, например `{"name":"Мой автосервис"}`.
+2. Запомните полученный `id`.
+3. Создайте услугу через `POST /admin/services`, например `{"shop_id":1,"name":"Диагностика","duration_minutes":60,"price_text":"от 30 €"}`.
+4. Откройте Telegram-бота, нажмите «Записаться» и проверьте, что услуга появилась.
 
-## 4. Запустить API и бота
-В первом окне PowerShell (из папки проекта, с активным `.venv`) запустите:
-```powershell
-uvicorn app.main:app --reload
-```
-Проверка API: откройте http://127.0.0.1:8000/health. Ожидаемый ответ: `{"status":"ok"}`.
+## Бесплатные ограничения и сохранность данных
 
-Оставьте первое окно работающим. Откройте второе окно PowerShell, перейдите в папку проекта, активируйте окружение и запустите:
-```powershell
-.\.venv\Scripts\Activate.ps1
-python -m app.bot
-```
+- Web Service автоматически засыпает после 15 минут без входящих запросов; пробуждение занимает около минуты. Это может задерживать ответы бота.
+- Бесплатная Render Postgres действует 30 дней. До истечения срока экспортируйте данные или перенесите базу на другой тариф/провайдера. После дополнительных 14 дней Render удалит её.
+- Бесплатная инфраструктура может перезапускаться и не предназначена для коммерческого сервиса с гарантированной доступностью.
+- Локальная SQLite на Render не используется: файловая система бесплатного Web Service временная.
 
-Затем откройте Telegram-бота и отправьте `/start`.
+## Что пока не реализовано
 
-## 5. Добавить услугу
-Создайте автосервис и услуги через API. Откройте http://127.0.0.1:8000/docs. Для защищённых методов используйте HTTP-заголовок `X-Admin-Api-Key` со значением вашего `ADMIN_API_KEY`.
-
-Пример PowerShell (подставьте собственный ключ):
-```powershell
-$headers = @{ "X-Admin-Api-Key" = "ВАШ_ADMIN_API_KEY" }
-$shop = Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8000/admin/shops -Headers $headers -ContentType "application/json" -Body '{"name":"Мой автосервис"}'
-$shop
-$body = @{ shop_id = $shop.id; name = "Диагностика"; duration_minutes = 60; price_text = "от 30 €" } | ConvertTo-Json
-Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8000/admin/services -Headers $headers -ContentType "application/json" -Body $body
-```
-
-## Ограничения первой версии
-- Бронирование создаёт заявку, а не гарантированно подтверждённый слот: календарь занятости и защита от двойной записи ещё не реализованы.
-- Даты в этой версии интерпретируются как UTC.
-- Диалоговое состояние бота хранится в памяти и сбрасывается при перезапуске.
-- Это стартовый прототип. Не используйте для реальных клиентов до внедрения расписаний, часовых поясов, согласий на обработку данных, уведомлений, ролей, rate limiting, резервных копий и проверки безопасности.
+Календарь доступных слотов, проверка пересечений и двойной записи, полноценный кабинет СТО, управление несколькими автосервисами с изоляцией данных, уведомления, платежи, резервные копии и production security.
